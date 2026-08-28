@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import threading
+import time
 from typing import Any, Dict, List, Optional
 
 import cloudscraper
 from requests import Response
 
+from ..config import get_settings
 from .errors import MoxfieldError, MoxfieldNotFoundError
 
 DEFAULT_BASE_URL = "https://api2.moxfield.com"
@@ -21,23 +24,42 @@ class MoxfieldClient:
         base_url: str = DEFAULT_BASE_URL,
         timeout: float = 15.0,
         scraper: Optional[cloudscraper.CloudScraper] = None,
+        user_agent: Optional[str] = None,
+        referer: Optional[str] = None,
+        min_interval: Optional[float] = None,
     ) -> None:
+        settings = get_settings()
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
+        # Enforce Moxfield's "<= 1 request/second" rule across all callers.
+        self._min_interval = (
+            settings.request_min_interval if min_interval is None else min_interval
+        )
+        self._rate_lock = threading.Lock()
+        self._last_request_at = 0.0
         self._scraper = scraper or cloudscraper.create_scraper(
             browser={"browser": "chrome", "platform": "windows", "mobile": False}
         )
-        # Moxfield is more stable if a referer/user-agent is provided.
+        # The whitelisted User-Agent is the credential that gets us through
+        # Moxfield's firewall; it is injected here from configuration (env/.env),
+        # never hard-coded.
         self._scraper.headers.update(
             {
-                "User-Agent": (
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                    "AppleWebKit/537.36 (KHTML, like Gecko) "
-                    "Chrome/118.0.0.0 Safari/537.36"
-                ),
-                "Referer": "https://www.moxfield.com/",
+                "User-Agent": user_agent or settings.moxfield_user_agent,
+                "Referer": referer or settings.moxfield_referer,
+                "Accept": "application/json",
             }
         )
+
+    def _throttle(self) -> None:
+        """Block until at least ``_min_interval`` seconds have passed."""
+        if self._min_interval <= 0:
+            return
+        with self._rate_lock:
+            wait = self._min_interval - (time.monotonic() - self._last_request_at)
+            if wait > 0:
+                time.sleep(wait)
+            self._last_request_at = time.monotonic()
 
     # --------------------------------------------------------------------- #
     # Public API methods                                                    #
@@ -146,6 +168,7 @@ class MoxfieldClient:
         params: Optional[Dict[str, Any]] = None,
     ) -> Response:
         url = path if path.startswith("http") else f"{self.base_url}{path}"
+        self._throttle()
         try:
             response = self._scraper.request(
                 method,

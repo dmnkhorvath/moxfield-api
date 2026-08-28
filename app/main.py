@@ -37,6 +37,27 @@ def create_app() -> FastAPI:
         return {"status": "ok"}
 
     @app.get(
+        "/decks/{public_id}",
+        tags=["decks"],
+        summary="Fetch a single deck (all boards) by its public id.",
+    )
+    async def get_deck(
+        public_id: str,
+        client: MoxfieldClient = Depends(get_moxfield_client),
+    ) -> dict[str, Any]:
+        """Proxy ``GET /v3/decks/all/{public_id}`` using the whitelisted UA.
+
+        No MongoDB dependency: this is a thin, cache-free passthrough that
+        keeps the credential server-side and returns Moxfield's raw payload.
+        """
+        try:
+            return await run_in_threadpool(client.get_deck_details, public_id)
+        except MoxfieldNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except MoxfieldError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    @app.get(
         "/users/{username}/deck-summaries",
         response_model=UserDeckSummariesResponse,
         tags=["users"],

@@ -16,6 +16,9 @@ class Settings:
     mongo_users_collection: str
     mongo_decks_collection: str
     mongo_deck_summaries_collection: str
+    moxfield_user_agent: str
+    moxfield_referer: str
+    request_min_interval: float
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -28,6 +31,20 @@ class Settings:
             mongo_deck_summaries_collection=os.getenv(
                 "MONGO_DECK_SUMMARIES_COLLECTION", "deck_summaries"
             ),
+            # Whitelisted Moxfield User-Agent. Treated as a secret credential:
+            # supplied via environment / .env only, never committed to the repo.
+            # Falls back to a generic browser UA so the app still boots without it.
+            moxfield_user_agent=os.getenv(
+                "MOXFIELD_USER_AGENT",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/118.0.0.0 Safari/537.36",
+            ),
+            moxfield_referer=os.getenv(
+                "MOXFIELD_REFERER", "https://www.moxfield.com/"
+            ),
+            # Moxfield asks for <= 1 request/second. Enforced client-side.
+            request_min_interval=float(os.getenv("MOXFIELD_MIN_INTERVAL", "1.0")),
         )
 
 
